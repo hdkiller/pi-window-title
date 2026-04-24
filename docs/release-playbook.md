@@ -1,11 +1,11 @@
 # Release runbook
 
-This is the canonical publish procedure for `pi-tmux-window-name`.
+This is the canonical publish procedure for `pi-window-title`.
 
 ## Scope
 
 - Release channel: **latest** only (stable tags `vX.Y.Z`).
-- Publish target: npm package **`pi-tmux-window-name`**.
+- Publish target: npm package **`pi-window-title`**.
 
 ## Changelog format (required)
 
@@ -48,10 +48,10 @@ After first publish, tag-driven GitHub Actions release can be used.
    - It validates release metadata, runs `npm run release:gate`, publishes to npm, and creates/updates GitHub release notes from `CHANGELOG.md`.
 
 6. **Post-release verification**
-   - `npm view pi-tmux-window-name version dist-tags --json`
+   - `npm view pi-window-title version dist-tags --json`
    - `npm view` may lag due cache. Verify with registry data:
      ```bash
-     curl -s https://registry.npmjs.org/pi-tmux-window-name \
+     curl -s https://registry.npmjs.org/pi-window-title \
        | jq -r '."dist-tags".latest, (.versions | keys | .[-1])'
      ```
 
@@ -62,6 +62,6 @@ After first publish, tag-driven GitHub Actions release can be used.
 - If publish fails before npm upload: fix and re-run workflow.
 - If a bad version is published:
   1. Deprecate bad version:
-     - `npm deprecate pi-tmux-window-name@X.Y.Z "broken release; upgrade to >=X.Y.Z+1"`
+     - `npm deprecate pi-window-title@X.Y.Z "broken release; upgrade to >=X.Y.Z+1"`
   2. Cut hotfix `X.Y.Z+1` via same runbook.
 - Do **not** unpublish stable versions except for exceptional legal/security cases.

@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to `pi-tmux-window-name` are documented here.
+All notable changes to `pi-window-title` are documented here.
 
 ## Format
 
@@ -13,15 +13,15 @@ All notable changes to `pi-tmux-window-name` are documented here.
 
 ### Added
 
-- None.
+- Added configurable title rendering via `/title-config`, including template, icon, and title-generation toggles.
+- New default title format is `π {body} ({cwd})`, with `π ... ({cwd})` while the agent is active and `π Ready ({cwd})` when no title is available.
+- New activity hooks (`agent_start`, `agent_end`, `session_shutdown`) ensure the window name reflects agent state.
 
 ### Changed
 
-- None.
-
-### Fixed
-
-- None.
+- Refactored `extensions/index.ts` into smaller, maintainable modules: `naming.ts`, `activity.ts`, and `index.ts`.
+- Improved internal state management to track the stable base window name separately from the display title.
+- Renamed the maintained fork to `pi-window-title`, updated package/install metadata, and credited Anton Kuzmenko as the original author of `pi-tmux-window-name`.
 
 ## [0.4.5] - 2026-04-22
 

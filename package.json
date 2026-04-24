@@ -1,7 +1,7 @@
 {
-  "name": "pi-tmux-window-name",
+  "name": "pi-window-title",
   "version": "0.4.5",
-  "description": "Automatically name tmux windows for pi coding sessions",
+  "description": "Automatically manage pi session titles and tmux window titles for coding sessions",
   "type": "module",
   "keywords": [
     "pi-package",
@@ -11,15 +11,18 @@
     "session-name"
   ],
   "license": "Apache-2.0",
-  "author": "Anton Kuzmenko",
+  "author": "hdkiller",
+  "contributors": [
+    "Anton Kuzmenko (original author)"
+  ],
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/default-anton/pi-tmux-window-name.git"
+    "url": "git+https://github.com/hdkiller/pi-window-title.git"
   },
   "bugs": {
-    "url": "https://github.com/default-anton/pi-tmux-window-name/issues"
+    "url": "https://github.com/hdkiller/pi-window-title/issues"
   },
-  "homepage": "https://github.com/default-anton/pi-tmux-window-name#readme",
+  "homepage": "https://github.com/hdkiller/pi-window-title#readme",
   "pi": {
     "extensions": [
       "./extensions/index.ts"
