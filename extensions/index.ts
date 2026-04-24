@@ -96,6 +96,74 @@ export default function windowTitleExtension(pi: ExtensionAPI) {
 	let titleConfig = normalizeTitleConfig(DEFAULT_WINDOW_TITLE_CONFIG);
 	let cwdBase = getDefaultCwdBase();
 
+	// --- Dashboard/TUI Settings Integration ---
+	const registerSettings = () => {
+		pi.events.emit("pi-extension-settings:register", {
+			extension: "window-title",
+			nodes: {
+				generationEnabled: {
+					_tag: "boolean",
+					label: "Auto-generate titles",
+					description: "Automatically generate window and session names using AI.",
+					default: DEFAULT_WINDOW_TITLE_CONFIG.generationEnabled
+				},
+				template: {
+					_tag: "text",
+					label: "Title Template",
+					description: "Template for the tmux window title. Tokens: {icon}, {body}, {cwd}, {title}, {ready}, {active}.",
+					default: DEFAULT_WINDOW_TITLE_CONFIG.template
+				},
+				icon: {
+					_tag: "text",
+					label: "Icon",
+					description: "Icon prefix for the window title.",
+					default: DEFAULT_WINDOW_TITLE_CONFIG.icon
+				},
+				readyLabel: {
+					_tag: "text",
+					label: "Ready Label",
+					description: "Label shown when the agent is idle.",
+					default: DEFAULT_WINDOW_TITLE_CONFIG.readyLabel
+				},
+				activeLabel: {
+					_tag: "text",
+					label: "Active Label",
+					description: "Label shown when the agent is working.",
+					default: DEFAULT_WINDOW_TITLE_CONFIG.activeLabel
+				}
+			}
+		});
+	};
+
+	// Listen for the ready event from settings manager
+	pi.events.on("pi-extension-settings:ready", () => {
+		registerSettings();
+	});
+
+	// Load initial settings (bridge helper)
+	const probe: any = { id: "window-title" };
+	pi.events.emit("extension:settings:get", probe);
+	if (probe.values) {
+		titleConfig = normalizeTitleConfig({ ...titleConfig, ...probe.values });
+	}
+
+	// Listen for changes from either manager
+	const handleSettingsChange = (newValues: any) => {
+		titleConfig = normalizeTitleConfig({ ...titleConfig, ...newValues });
+		void applyRenderedWindowTitle(false);
+	};
+
+	pi.events.on("extension:settings:changed:window-title", handleSettingsChange);
+	pi.events.on("pi-extension-settings:window-title:changed", () => {
+		// Re-read from bridge if possible or just request a sync
+		const p: any = { id: "window-title" };
+		pi.events.emit("extension:settings:get", p);
+		if (p.values) handleSettingsChange(p.values);
+	});
+
+	// Register immediately if manager is already active
+	registerSettings();
+
 	const renderWindowTitle = (isActive: boolean) =>
 		buildWindowTitle({
 			title: baseWindowName,
