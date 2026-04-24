@@ -7,16 +7,22 @@ import {
 } from "../extensions/disable.ts";
 import tmuxWindowNameExtension from "../extensions/index.ts";
 import {
+	WINDOW_TITLE_CONFIG_ENTRY_TYPE,
+	parseTitleConfigCommand,
+} from "../extensions/activity.ts";
+import {
 	buildRenameWindowArgs,
 	resolveTmuxWindowTarget,
 } from "../extensions/tmux-window-target.ts";
 
 type RenameHarness = {
 	run: (args: string) => Promise<void>;
+	runTitleConfig: (args: string) => Promise<void>;
 	execCalls: Array<{ command: string; args: string[] }>;
 	notifications: Array<{ message: string; level: string }>;
 	setSessionNameCalls: string[];
 	appendEntryCalls: Array<[string, unknown]>;
+	commands: string[];
 };
 
 function createRenameHarness(): RenameHarness {
@@ -29,7 +35,8 @@ function createRenameHarness(): RenameHarness {
 	const notifications: Array<{ message: string; level: string }> = [];
 	const setSessionNameCalls: string[] = [];
 	const appendEntryCalls: Array<[string, unknown]> = [];
-	let renameHandler: ((args: string, ctx: any) => Promise<void>) | undefined;
+	const commandHandlers: Record<string, (args: string, ctx: any) => Promise<void>> = {};
+	const commands: string[] = [];
 
 	tmuxWindowNameExtension({
 		exec: async (command: string, args: string[]) => {
@@ -44,34 +51,44 @@ function createRenameHarness(): RenameHarness {
 			appendEntryCalls.push([type, data]);
 		},
 		registerCommand(
-			_name: string,
+			name: string,
 			spec: { handler: (args: string, ctx: any) => Promise<void> },
 		) {
-			renameHandler = spec.handler;
+			commands.push(name);
+			commandHandlers[name] = spec.handler;
 		},
 		on() {},
 	} as any);
 
-	if (!renameHandler) throw new Error("rename handler was not registered");
+	const ctx = {
+		hasUI: true,
+		ui: {
+			notify(message: string, level: string) {
+				notifications.push({ message, level });
+			},
+		},
+		waitForIdle: async () => {},
+		sessionManager: { getBranch: () => [] },
+	};
 
 	return {
 		execCalls,
 		notifications,
 		setSessionNameCalls,
 		appendEntryCalls,
+		commands,
 		run: async (args: string) => {
 			try {
-				await renameHandler!(args, {
-					hasUI: false,
-					waitForIdle: async () => {},
-					sessionManager: { getBranch: () => [] },
-				});
+				await commandHandlers["rename"](args, ctx);
 			} finally {
 				if (previousTmux === undefined) delete process.env.TMUX;
 				else process.env.TMUX = previousTmux;
 				if (previousPane === undefined) delete process.env.TMUX_PANE;
 				else process.env.TMUX_PANE = previousPane;
 			}
+		},
+		runTitleConfig: async (args: string) => {
+			await commandHandlers["title-config"](args, ctx);
 		},
 	};
 }
@@ -142,7 +159,7 @@ test("isTmuxWindowNameExtensionDisabled ignores empty and falsey-looking env val
 	}
 });
 
-test("tmux extension registers rename and lifecycle hooks", () => {
+test("tmux extension registers rename, title-config, and lifecycle hooks", () => {
 	const previous = process.env[DISABLE_ENV_VAR];
 	delete process.env[DISABLE_ENV_VAR];
 
@@ -162,14 +179,14 @@ test("tmux extension registers rename and lifecycle hooks", () => {
 		assert.equal(events.includes("session_start"), true);
 		assert.equal(events.includes("before_agent_start"), true);
 		assert.equal(events.includes("session_switch"), false);
-		assert.deepEqual(commands, ["rename"]);
+		assert.deepEqual(commands, ["rename", "title-config"]);
 	} finally {
 		if (previous === undefined) delete process.env[DISABLE_ENV_VAR];
 		else process.env[DISABLE_ENV_VAR] = previous;
 	}
 });
 
-test("/rename with an argument uses that as the tmux window name", async () => {
+test("/rename with an argument uses that as the logical title and rendered tmux title", async () => {
 	const harness = createRenameHarness();
 
 	await harness.run("  Custom window name!!  ");
@@ -181,23 +198,48 @@ test("/rename with an argument uses that as the tmux window name", async () => {
 		},
 		{
 			command: "tmux",
-			args: ["rename-window", "-t", "@9", "Custom window name"],
+			args: ["rename-window", "-t", "@9", "π Custom window name (pi-window-title)"],
 		},
 	]);
 	assert.deepEqual(harness.setSessionNameCalls, ["Custom window name"]);
 	assert.deepEqual(harness.appendEntryCalls, [
 		["pi-tmux-window-name/window", { windowName: "Custom window name" }],
 	]);
-	assert.deepEqual(harness.notifications, []);
+	assert.deepEqual(harness.notifications, [
+		{ message: "Renamed window: Custom window name", level: "info" },
+	]);
 });
 
-test("/rename without arguments follows the generated-name path", async () => {
+test("/title-config generation off persists config and switches to Ready template", async () => {
 	const harness = createRenameHarness();
 
-	await harness.run("");
+	await harness.runTitleConfig("generation off");
 
-	assert.deepEqual(harness.execCalls, []);
-	assert.deepEqual(harness.setSessionNameCalls, []);
-	assert.deepEqual(harness.appendEntryCalls, []);
-	assert.deepEqual(harness.notifications, []);
+	assert.ok(
+		harness.appendEntryCalls.some(
+			([type, data]) =>
+				type === WINDOW_TITLE_CONFIG_ENTRY_TYPE &&
+				(data as Record<string, unknown>).generationEnabled === false,
+		),
+	);
+	assert.ok(
+		harness.execCalls.some((call) => call.args.includes("π Ready (pi-window-title)")),
+	);
+});
+
+test("parseTitleConfigCommand supports show template icon generation and reset", () => {
+	assert.deepEqual(parseTitleConfigCommand(""), { action: "show" });
+	assert.deepEqual(parseTitleConfigCommand("reset"), { action: "reset" });
+	assert.deepEqual(parseTitleConfigCommand("generation on"), {
+		action: "generation",
+		value: true,
+	});
+	assert.deepEqual(parseTitleConfigCommand("icon ⚙"), {
+		action: "icon",
+		value: "⚙",
+	});
+	assert.deepEqual(parseTitleConfigCommand("template {icon} {title}"), {
+		action: "template",
+		value: "{icon} {title}",
+	});
 });

@@ -1,4 +1,3 @@
-import { completeSimple, type UserMessage } from "@mariozechner/pi-ai";
 import type {
 	ExtensionAPI,
 	ExtensionCommandContext,
@@ -6,225 +5,53 @@ import type {
 	SessionEntry,
 } from "@mariozechner/pi-coding-agent";
 
+import {
+	buildWindowTitle,
+	DEFAULT_WINDOW_TITLE_CONFIG,
+	getDefaultCwdBase,
+	normalizeTitleConfig,
+	parseTitleConfigCommand,
+	type WindowTitleConfig,
+	WINDOW_TITLE_CONFIG_ENTRY_TYPE,
+} from "./activity.ts";
 import { isTmuxWindowNameExtensionDisabled } from "./disable.ts";
+import {
+	buildConversationNamingSource,
+	compactWindowName,
+	describeRenameFailure,
+	getFirstUserPrompt,
+	getStoredWindowName,
+	WINDOW_NAME_ENTRY_TYPE,
+	generateNames,
+	type GeneratedNames,
+	type NamingSource,
+	type RenameResult,
+} from "./naming.ts";
 import {
 	buildRenameWindowArgs,
 	resolveTmuxWindowTarget,
 } from "./tmux-window-target.ts";
 
-const WINDOW_WORD_MIN = 3;
-const WINDOW_WORD_MAX = 4;
-const SESSION_WORD_MIN = 8;
-const SESSION_WORD_MAX = 12;
-const SESSION_CHAR_MAX = 96;
-const REQUEST_TIMEOUT_MS = 30_000;
-const NAMING_SOURCE_CHAR_MAX = 4000;
-const WINDOW_NAME_ENTRY_TYPE = "pi-tmux-window-name/window";
-
-type NamingSource = "user_message" | "conversation";
-type RenameFailureReason =
-	| "missing_prompt"
-	| "missing_model"
-	| "missing_auth"
-	| "request_failed"
-	| "invalid_output"
-	| "skipped"
-	| "stale_session";
-
-type GenerateNamesResult =
-	| { ok: true; names: GeneratedNames }
-	| {
-			ok: false;
-			reason: Exclude<RenameFailureReason, "skipped" | "stale_session">;
-	  };
-
-type RenameResult =
-	| { ok: true; names: GeneratedNames }
-	| {
-			ok: false;
-			reason: RenameFailureReason;
-	  };
-
-const WINDOW_AND_SESSION_PROMPT = `You generate names for coding sessions.
-
-Return exactly two lines:
-WINDOW: <3-4 words>
-SESSION: <8-12 words>
-
-Rules:
-- Keep both names specific to the user's task.
-- Use plain letters and numbers only.
-- Use spaces between words. No punctuation.
-- Use sentence case (capitalize only the first word unless a word is already mixed-case or all caps).
-- No quotes, markdown, emojis, labels beyond WINDOW:/SESSION:, or explanations.
-- The session name should be descriptive enough for quickly scanning a session list.
-
-Examples:
-WINDOW: Fix OAuth callback logic
-SESSION: Implement OAuth callback validation and retry flow in auth service`;
-
-type GeneratedNames = {
-	windowName: string;
-	sessionName: string;
-};
-
-function normalizeWords(value: string): string[] {
-	return value
-		.replace(/[\n\r\t]+/g, " ")
-		.replace(/["'`“”‘’]/g, " ")
-		.replace(/[^A-Za-z0-9\s-]/g, " ")
-		.replace(/[-_]+/g, " ")
-		.split(/\s+/)
-		.map((word) => word.trim())
-		.filter(Boolean);
-}
-
-function compactWindowName(
-	value: string,
-	minWords = WINDOW_WORD_MIN,
-): string | undefined {
-	const words = normalizeWords(value).slice(0, WINDOW_WORD_MAX);
-	if (words.length < minWords) return undefined;
-
-	const name = words.join(" ").trim();
-	return name || undefined;
-}
-
-function compactSessionName(
-	value: string,
-	minWords = SESSION_WORD_MIN,
-): string | undefined {
-	const words = normalizeWords(value).slice(0, SESSION_WORD_MAX);
-	if (words.length < minWords) return undefined;
-
-	while (words.length > minWords && words.join(" ").length > SESSION_CHAR_MAX) {
-		words.pop();
-	}
-
-	const name = words.join(" ").trim();
-	if (!name) return undefined;
-	if (name.length <= SESSION_CHAR_MAX) return name;
-	return name.slice(0, SESSION_CHAR_MAX).trim() || undefined;
-}
-
-function cleanGeneratedValue(value: string): string {
-	return value.replace(/^[\s"'`]+|[\s"'`]+$/g, "").trim();
-}
-
-function parseGeneratedNames(value: string): {
-	window?: string;
-	session?: string;
-} {
-	const lines = value
-		.split(/\r?\n/)
-		.map((line) => line.trim())
-		.filter(Boolean);
-
-	let windowName: string | undefined;
-	let sessionName: string | undefined;
-
-	for (const line of lines) {
-		if (!windowName) {
-			const windowMatch = line.match(/window\s*:\s*(.*?)(?=\bsession\s*:|$)/i);
-			if (windowMatch?.[1]) {
-				windowName = cleanGeneratedValue(windowMatch[1]);
-			}
-		}
-
-		if (!sessionName) {
-			const sessionMatch = line.match(/session\s*:\s*(.*)$/i);
-			if (sessionMatch?.[1]) {
-				sessionName = cleanGeneratedValue(sessionMatch[1]);
-			}
-		}
-
-		if (windowName && sessionName) {
-			break;
-		}
-	}
-
-	return { window: windowName, session: sessionName };
-}
-
-function getStoredWindowName(entries: SessionEntry[]): string | undefined {
+function getStoredTitleConfig(entries: SessionEntry[]): Partial<WindowTitleConfig> | undefined {
 	for (let i = entries.length - 1; i >= 0; i -= 1) {
 		const entry = entries[i];
 		if (entry.type !== "custom") continue;
-		if (entry.customType !== WINDOW_NAME_ENTRY_TYPE) continue;
+		if (entry.customType !== WINDOW_TITLE_CONFIG_ENTRY_TYPE) continue;
 		if (!entry.data || typeof entry.data !== "object") continue;
 
-		const candidate = (entry.data as Record<string, unknown>).windowName;
-		if (typeof candidate !== "string") continue;
-
-		const normalized = compactWindowName(candidate, 1);
-		if (normalized) return normalized;
+		const data = entry.data as Record<string, unknown>;
+		const config: Partial<WindowTitleConfig> = {};
+		if (typeof data.icon === "string") config.icon = data.icon;
+		if (typeof data.template === "string") config.template = data.template;
+		if (typeof data.readyLabel === "string") config.readyLabel = data.readyLabel;
+		if (typeof data.activeLabel === "string") config.activeLabel = data.activeLabel;
+		if (typeof data.generationEnabled === "boolean") {
+			config.generationEnabled = data.generationEnabled;
+		}
+		return config;
 	}
 
 	return undefined;
-}
-
-function extractTextFromMessageContent(content: unknown): string {
-	if (typeof content === "string") {
-		return content.trim();
-	}
-
-	if (!Array.isArray(content)) {
-		return "";
-	}
-
-	return content
-		.filter(
-			(part): part is { type: "text"; text: string } =>
-				!!part &&
-				typeof part === "object" &&
-				"type" in part &&
-				part.type === "text" &&
-				"text" in part,
-		)
-		.map((part) => part.text.trim())
-		.filter(Boolean)
-		.join("\n")
-		.trim();
-}
-
-function getFirstUserPrompt(entries: SessionEntry[]): string | undefined {
-	for (const entry of entries) {
-		if (entry.type !== "message") continue;
-		if (entry.message.role !== "user") continue;
-
-		const text = extractTextFromMessageContent(entry.message.content);
-		if (text) return text;
-	}
-
-	return undefined;
-}
-
-function buildConversationNamingSource(
-	entries: SessionEntry[],
-): string | undefined {
-	const messages: string[] = [];
-
-	for (const entry of entries) {
-		if (entry.type !== "message") continue;
-
-		const role = entry.message.role;
-		if (role !== "user" && role !== "assistant") continue;
-
-		const text = extractTextFromMessageContent(entry.message.content);
-		if (!text) continue;
-
-		messages.push(`<${role}>\n${text}\n</${role}>`);
-	}
-
-	const conversation = messages.join("\n\n").trim();
-	return conversation || undefined;
-}
-
-function formatNamingPrompt(seed: string, source: NamingSource): string {
-	const tag = source === "conversation" ? "conversation" : "user_message";
-	const content = seed.trim().slice(0, NAMING_SOURCE_CHAR_MAX);
-
-	return `<${tag}>\n${content}\n</${tag}>\n\nRespond now using exactly this format:\nWINDOW: 3-4 words\nSESSION: 8-12 words`;
 }
 
 async function renameCurrentTmuxWindow(
@@ -245,92 +72,6 @@ async function renameCurrentTmuxWindow(
 	}
 }
 
-async function generateNames(
-	prompt: string,
-	source: NamingSource,
-	ctx: ExtensionContext,
-): Promise<GenerateNamesResult> {
-	const seed = prompt.trim();
-	if (!seed) {
-		return { ok: false, reason: "missing_prompt" };
-	}
-
-	if (!ctx.model) {
-		return { ok: false, reason: "missing_model" };
-	}
-
-	const auth = await ctx.modelRegistry.getApiKeyAndHeaders(ctx.model);
-	if (!auth.ok) {
-		return { ok: false, reason: "missing_auth" };
-	}
-
-	const message: UserMessage = {
-		role: "user",
-		content: [{ type: "text", text: formatNamingPrompt(seed, source) }],
-		timestamp: Date.now(),
-	};
-
-	const controller = new AbortController();
-	const timeoutId = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
-
-	let response;
-	try {
-		response = await completeSimple(
-			ctx.model,
-			{
-				systemPrompt: WINDOW_AND_SESSION_PROMPT,
-				messages: [message],
-			},
-			{
-				apiKey: auth.apiKey,
-				headers: auth.headers,
-				maxTokens: 96,
-				signal: controller.signal,
-			},
-		);
-	} catch {
-		return { ok: false, reason: "request_failed" };
-	} finally {
-		clearTimeout(timeoutId);
-	}
-
-	const generated = response.content
-		.filter(
-			(part): part is { type: "text"; text: string } => part.type === "text",
-		)
-		.map((part) => part.text)
-		.join("\n");
-
-	const parsed = parseGeneratedNames(generated);
-	const windowName = compactWindowName(parsed.window ?? "");
-	const sessionName = compactSessionName(parsed.session ?? "");
-
-	if (!windowName || !sessionName) {
-		return { ok: false, reason: "invalid_output" };
-	}
-
-	return { ok: true, names: { windowName, sessionName } };
-}
-
-function describeRenameFailure(reason: RenameFailureReason): string {
-	switch (reason) {
-		case "missing_prompt":
-			return "No user or assistant text found in the current branch.";
-		case "missing_model":
-			return "No active model is selected for generating a session name.";
-		case "missing_auth":
-			return "No request auth is available for the active model.";
-		case "request_failed":
-			return "Session rename request failed.";
-		case "invalid_output":
-			return "The model returned an invalid session name format.";
-		case "stale_session":
-			return "Session changed before rename completed.";
-		case "skipped":
-			return "Session rename was skipped.";
-	}
-}
-
 function notify(
 	ctx: ExtensionContext | ExtensionCommandContext,
 	message: string,
@@ -340,7 +81,7 @@ function notify(
 	ctx.ui.notify(message, level);
 }
 
-export default function tmuxWindowNameExtension(pi: ExtensionAPI) {
+export default function windowTitleExtension(pi: ExtensionAPI) {
 	if (isTmuxWindowNameExtensionDisabled()) {
 		return;
 	}
@@ -351,6 +92,22 @@ export default function tmuxWindowNameExtension(pi: ExtensionAPI) {
 	let sessionEpoch = 0;
 	let tmuxWindowTarget: string | undefined;
 	let tmuxWindowTargetInFlight: Promise<string | undefined> | null = null;
+	let baseWindowName: string | undefined;
+	let titleConfig = normalizeTitleConfig(DEFAULT_WINDOW_TITLE_CONFIG);
+	let cwdBase = getDefaultCwdBase();
+
+	const renderWindowTitle = (isActive: boolean) =>
+		buildWindowTitle({
+			title: baseWindowName,
+			isActive,
+			cwd: cwdBase,
+			config: titleConfig,
+		});
+
+	const applyRenderedWindowTitle = async (isActive: boolean) => {
+		const targetWindow = await captureTmuxWindowTarget();
+		await renameCurrentTmuxWindow(pi, renderWindowTitle(isActive), targetWindow);
+	};
 
 	const resetSessionState = () => {
 		sessionEpoch += 1;
@@ -359,6 +116,9 @@ export default function tmuxWindowNameExtension(pi: ExtensionAPI) {
 		renameInFlight = null;
 		tmuxWindowTarget = undefined;
 		tmuxWindowTargetInFlight = null;
+		baseWindowName = undefined;
+		titleConfig = normalizeTitleConfig(DEFAULT_WINDOW_TITLE_CONFIG);
+		cwdBase = getDefaultCwdBase();
 	};
 
 	const captureTmuxWindowTarget = async (): Promise<string | undefined> => {
@@ -382,10 +142,15 @@ export default function tmuxWindowNameExtension(pi: ExtensionAPI) {
 		return work;
 	};
 
-	const persistNames = async (names: GeneratedNames, targetWindow?: string) => {
+	const persistConfig = async () => {
+		await pi.appendEntry(WINDOW_TITLE_CONFIG_ENTRY_TYPE, titleConfig);
+	};
+
+	const persistNames = async (names: GeneratedNames) => {
 		pi.setSessionName(names.sessionName);
 		pi.appendEntry(WINDOW_NAME_ENTRY_TYPE, { windowName: names.windowName });
-		await renameCurrentTmuxWindow(pi, names.windowName, targetWindow);
+		baseWindowName = names.windowName;
+		await applyRenderedWindowTitle(false);
 		hasNameForSession = true;
 		hasAttemptedNameForSession = true;
 	};
@@ -397,6 +162,10 @@ export default function tmuxWindowNameExtension(pi: ExtensionAPI) {
 		options?: { force?: boolean },
 	): Promise<RenameResult> => {
 		const force = options?.force ?? false;
+
+		if (!titleConfig.generationEnabled) {
+			return { ok: false, reason: "skipped" };
+		}
 
 		if (
 			!force &&
@@ -416,7 +185,6 @@ export default function tmuxWindowNameExtension(pi: ExtensionAPI) {
 
 		const currentEpoch = sessionEpoch;
 		const work = (async (): Promise<RenameResult> => {
-			const targetWindow = await captureTmuxWindowTarget();
 			const result = await generateNames(seed, source, ctx);
 			if (!result.ok) {
 				return result;
@@ -426,7 +194,7 @@ export default function tmuxWindowNameExtension(pi: ExtensionAPI) {
 				return { ok: false, reason: "stale_session" };
 			}
 
-			await persistNames(result.names, targetWindow);
+			await persistNames(result.names);
 			return { ok: true, names: result.names };
 		})();
 
@@ -444,31 +212,46 @@ export default function tmuxWindowNameExtension(pi: ExtensionAPI) {
 		seedPrompt: string | undefined,
 		ctx: ExtensionContext,
 	): Promise<void> => {
-		const targetWindow = await captureTmuxWindowTarget();
 		const existing = pi.getSessionName();
 		if (existing) {
 			const restoredWindow =
 				getStoredWindowName(ctx.sessionManager.getBranch()) ??
 				compactWindowName(existing, 1) ??
 				existing;
-			await renameCurrentTmuxWindow(pi, restoredWindow, targetWindow);
+			baseWindowName = restoredWindow;
+			await applyRenderedWindowTitle(false);
 			hasNameForSession = true;
 			hasAttemptedNameForSession = true;
 			return;
 		}
 
+		if (!titleConfig.generationEnabled) {
+			baseWindowName = undefined;
+			await applyRenderedWindowTitle(false);
+			return;
+		}
+
 		await runRename(seedPrompt, "user_message", ctx);
+		if (!hasNameForSession && !baseWindowName) {
+			await applyRenderedWindowTitle(false);
+		}
 	};
 
-	const restoreExistingSessionName = async (ctx: ExtensionContext) => {
-		const existing = pi.getSessionName();
-		if (!existing) return;
+	const restoreExistingSessionState = async (ctx: ExtensionContext) => {
+		const branch = ctx.sessionManager.getBranch();
+		titleConfig = normalizeTitleConfig(getStoredTitleConfig(branch));
+		cwdBase = getDefaultCwdBase();
 
-		const targetWindow = await captureTmuxWindowTarget();
-		const storedWindow = getStoredWindowName(ctx.sessionManager.getBranch());
-		const windowName =
-			storedWindow ?? compactWindowName(existing, 1) ?? existing;
-		await renameCurrentTmuxWindow(pi, windowName, targetWindow);
+		const existing = pi.getSessionName();
+		if (!existing) {
+			await applyRenderedWindowTitle(false);
+			return;
+		}
+
+		const storedWindow = getStoredWindowName(branch);
+		const windowName = storedWindow ?? compactWindowName(existing, 1) ?? existing;
+		baseWindowName = windowName;
+		await applyRenderedWindowTitle(false);
 		hasNameForSession = true;
 		hasAttemptedNameForSession = true;
 	};
@@ -486,7 +269,6 @@ export default function tmuxWindowNameExtension(pi: ExtensionAPI) {
 		}
 
 		if (explicitName) {
-			const targetWindow = await captureTmuxWindowTarget();
 			const existingSessionName = pi.getSessionName();
 			const sessionName = existingSessionName ?? explicitName;
 
@@ -494,10 +276,18 @@ export default function tmuxWindowNameExtension(pi: ExtensionAPI) {
 			await pi.appendEntry(WINDOW_NAME_ENTRY_TYPE, {
 				windowName: explicitName,
 			});
-			await renameCurrentTmuxWindow(pi, explicitName, targetWindow);
+			baseWindowName = explicitName;
+			await applyRenderedWindowTitle(false);
 			hasNameForSession = true;
 			hasAttemptedNameForSession = true;
 			notify(ctx, `Renamed window: ${explicitName}`, "info");
+			return;
+		}
+
+		if (!titleConfig.generationEnabled) {
+			baseWindowName = undefined;
+			await applyRenderedWindowTitle(false);
+			notify(ctx, "Title generation is disabled. Use /rename <title> or /title-config generation on.", "error");
 			return;
 		}
 
@@ -516,18 +306,84 @@ export default function tmuxWindowNameExtension(pi: ExtensionAPI) {
 		notify(ctx, `Renamed session: ${result.names.sessionName}`, "info");
 	};
 
+	const configureTitle = async (
+		args: string,
+		ctx: ExtensionCommandContext,
+	) => {
+		const command = parseTitleConfigCommand(args);
+		if (command.action === "invalid") {
+			notify(ctx, command.reason, "error");
+			return;
+		}
+
+		if (command.action === "show") {
+			notify(
+				ctx,
+				`title-config: template="${titleConfig.template}", icon="${titleConfig.icon}", generation=${titleConfig.generationEnabled ? "on" : "off"}`,
+				"info",
+			);
+			return;
+		}
+
+		if (command.action === "reset") {
+			titleConfig = normalizeTitleConfig(DEFAULT_WINDOW_TITLE_CONFIG);
+			await persistConfig();
+			await applyRenderedWindowTitle(false);
+			notify(ctx, "Reset title config to defaults.", "info");
+			return;
+		}
+
+		if (command.action === "template") {
+			titleConfig = normalizeTitleConfig({ ...titleConfig, template: command.value });
+			await persistConfig();
+			await applyRenderedWindowTitle(false);
+			notify(ctx, `Updated title template: ${titleConfig.template}`, "info");
+			return;
+		}
+
+		if (command.action === "icon") {
+			titleConfig = normalizeTitleConfig({ ...titleConfig, icon: command.value });
+			await persistConfig();
+			await applyRenderedWindowTitle(false);
+			notify(ctx, `Updated title icon: ${titleConfig.icon}`, "info");
+			return;
+		}
+
+		titleConfig = normalizeTitleConfig({
+			...titleConfig,
+			generationEnabled: command.value,
+		});
+		await persistConfig();
+		if (!command.value) {
+			baseWindowName = undefined;
+		}
+		await applyRenderedWindowTitle(false);
+		notify(
+			ctx,
+			`Title generation ${command.value ? "enabled" : "disabled"}.`,
+			"info",
+		);
+	};
+
 	pi.registerCommand("rename", {
 		description:
 			"Rename the current session from user and assistant messages in this branch",
 		handler: renameFromBranch,
 	});
 
+	pi.registerCommand("title-config", {
+		description:
+			"Show or update title rendering settings: show, reset, generation on|off, template <value>, icon <value>",
+		handler: configureTitle,
+	});
+
 	pi.on("session_start", async (_event, ctx) => {
 		resetSessionState();
-		await restoreExistingSessionName(ctx);
+		await restoreExistingSessionState(ctx);
 	});
 
 	pi.on("before_agent_start", async (event, ctx) => {
+		cwdBase = getDefaultCwdBase();
 		const firstPrompt =
 			getFirstUserPrompt(ctx.sessionManager.getBranch()) ?? event.prompt;
 
@@ -537,5 +393,17 @@ export default function tmuxWindowNameExtension(pi: ExtensionAPI) {
 		}
 
 		await applyAutoName(firstPrompt, ctx);
+	});
+
+	pi.on("agent_start", async () => {
+		await applyRenderedWindowTitle(true);
+	});
+
+	pi.on("agent_end", async () => {
+		await applyRenderedWindowTitle(false);
+	});
+
+	pi.on("session_shutdown", async () => {
+		await applyRenderedWindowTitle(false);
 	});
 }
