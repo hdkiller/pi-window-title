@@ -2,7 +2,7 @@
 
 Auto-manage pi session titles and tmux window titles for [pi](https://github.com/badlogic/pi-mono) coding sessions.
 
-This project is a fork of `pi-tmux-window-name` by Anton Kuzmenko, extended with additional functionality while preserving credit to the original author.
+This project auto-manages pi session titles and tmux window titles with a maintained npm package and git install target.
 
 ## Installation
 
@@ -35,7 +35,7 @@ pi -e git:github.com/hdkiller/pi-window-title
 - Persists the session name with `pi.setSessionName(...)`.
 - Persists the short tmux title in a custom session entry for reliable restore.
 - Renames the current tmux window (when running inside tmux).
-- Serves as the maintained fork with additional window-title/session-title functionality beyond the original extension.
+- Ships as a maintained extension package for window-title/session-title automation.
 - Default title rendering is `π <title-or-status> (<cwd-basename>)`.
 - While the agent is actively working, the tmux window title switches to the active form (by default `π ... (<cwd-basename>)`) and restores the idle title when finished.
 - Adds `/rename` to recompute names from the current branch conversation so far, or accepts an explicit window name argument.
@@ -62,11 +62,6 @@ pi -e git:github.com/hdkiller/pi-window-title
 ```bash
 npm run pack:check
 ```
-
-## Credits
-
-- Maintained fork by **hdkiller**.
-- Original project and authorship by **Anton Kuzmenko** (`pi-tmux-window-name`).
 
 ## License
 

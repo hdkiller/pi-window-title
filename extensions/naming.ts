@@ -37,6 +37,10 @@ export type GenerateNamesResult =
 			reason: Exclude<RenameFailureReason, "skipped" | "stale_session">;
 	  };
 
+export type RenameResult =
+	| GenerateNamesResult
+	| { ok: false; reason: "skipped" | "stale_session" };
+
 export const WINDOW_AND_SESSION_PROMPT = `You generate names for coding sessions.
 
 Return exactly two lines:

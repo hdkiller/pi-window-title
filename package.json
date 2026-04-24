@@ -1,6 +1,6 @@
 {
   "name": "pi-window-title",
-  "version": "0.4.5",
+  "version": "0.4.6",
   "description": "Automatically manage pi session titles and tmux window titles for coding sessions",
   "type": "module",
   "keywords": [
@@ -12,9 +12,6 @@
   ],
   "license": "Apache-2.0",
   "author": "hdkiller",
-  "contributors": [
-    "Anton Kuzmenko (original author)"
-  ],
   "repository": {
     "type": "git",
     "url": "git+https://github.com/hdkiller/pi-window-title.git"
